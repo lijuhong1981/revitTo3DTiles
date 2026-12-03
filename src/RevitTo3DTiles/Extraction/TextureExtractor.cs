@@ -70,6 +70,19 @@ namespace RevitTo3DTiles.Extraction
             }
         }
 
+        /// <summary>
+        /// 每次导出开始时调用：清理跨导出缓存与诊断状态。
+        /// CopiedTextures / NormalizedTextures 会长期持有贴图字节（归一化后的整图体积可观），
+        /// 不清理会在长 Revit 会话中持续累积内存；清理后同一导出内仍按输出目录/源路径去重。
+        /// </summary>
+        internal static void ResetForNewExport()
+        {
+            CopiedTextures.Clear();
+            NormalizedTextures.Clear();
+            s_lastDiagContext = null;
+            s_diagCount = 0;
+        }
+
         /// <summary>贴图格式是否可直接内嵌进 glTF（glTF 2.0 仅定义 image/png 与 image/jpeg）</summary>
         public static bool IsEmbeddable(string path)
         {
@@ -288,10 +301,15 @@ namespace RevitTo3DTiles.Extraction
             if (pipe >= 0) first = first.Substring(0, pipe);
             first = first.Trim();
 
-            // 统一为反斜杠并折叠连续分隔符（Textures/\1/Mats → Textures\1\Mats）
+            // 统一为反斜杠并折叠连续分隔符（Textures/\1/Mats → Textures\1\Mats）。
+            // UNC 路径（\\server\share）的双反斜杠前缀必须保留，否则会退化成相对路径。
             first = first.Replace('/', '\\');
-            while (first.IndexOf("\\\\", StringComparison.Ordinal) >= 0)
-                first = first.Replace("\\\\", "\\");
+            int uncHead = first.StartsWith("\\\\", StringComparison.Ordinal) ? 2 : 0;
+            string prefix = first.Substring(0, uncHead);
+            string tail = first.Substring(uncHead);
+            while (tail.IndexOf("\\\\", StringComparison.Ordinal) >= 0)
+                tail = tail.Replace("\\\\", "\\");
+            first = prefix + tail;
 
             if (File.Exists(first)) return first;
 
@@ -436,9 +454,9 @@ namespace RevitTo3DTiles.Extraction
                 using (System.Drawing.Image image = System.Drawing.Image.FromStream(ms))
                 {
                     int width = image.Width, height = image.Height;
-                    int targetWidth = Math.Min(NearestPowerOfTwo(width), MaxTextureSize);
-                    int targetHeight = Math.Min(NearestPowerOfTwo(height), MaxTextureSize);
-                    if ((IsPowerOfTwo(width) && IsPowerOfTwo(height))
+                    int targetWidth = Math.Min(TextureSizeMath.NearestPowerOfTwo(width), MaxTextureSize);
+                    int targetHeight = Math.Min(TextureSizeMath.NearestPowerOfTwo(height), MaxTextureSize);
+                    if ((TextureSizeMath.IsPowerOfTwo(width) && TextureSizeMath.IsPowerOfTwo(height))
                         || (targetWidth == width && targetHeight == height))
                         return null;
 
@@ -504,17 +522,6 @@ namespace RevitTo3DTiles.Extraction
                 if (codec.MimeType == "image/jpeg")
                     return codec;
             return null;
-        }
-
-        private static bool IsPowerOfTwo(int n)
-        {
-            return n > 0 && (n & (n - 1)) == 0;
-        }
-
-        /// <summary>最近的 2 次幂（≥1），如 600→512、800→1024</summary>
-        private static int NearestPowerOfTwo(int n)
-        {
-            return (int)Math.Max(1, Math.Pow(2, Math.Round(Math.Log(n, 2))));
         }
     }
 }

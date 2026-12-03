@@ -14,6 +14,12 @@ namespace RevitTo3DTiles.Extraction
     {
         private static int s_scaleDiagCount;
 
+        /// <summary>每次导出开始时重置诊断计数，确保每次导出都能看到贴图真实世界缩放诊断</summary>
+        internal static void ResetDiagnostics()
+        {
+            s_scaleDiagCount = 0;
+        }
+
         public static void Apply(RevitPrimitive primitive, Material material, Document doc, GltfExportContext context)
         {
             context.MaterialCount++;

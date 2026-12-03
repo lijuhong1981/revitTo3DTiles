@@ -5,7 +5,12 @@ obj/
 *.suo
 packages/
 /output/
-tools/
+# 本地测试用 Revit 模型（体积极大，不入库）
+/revits/
+# 开发工具源码入库，仅忽略运行时产物
+tools/LayoutProbe/*.png
+tools/LayoutProbe/*.exe
+tools/cesium-viewer/port.txt
 revitTo3DTiles-*.zip
 
 # Draco 原生构建：源码与构建产物不入库（获取/构建方式见 native/CMakeLists.txt 注释）

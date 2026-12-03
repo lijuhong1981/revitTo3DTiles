@@ -63,6 +63,10 @@ namespace RevitTo3DTiles.Pipeline
 
         private readonly StreamWriter _log;
 
+        /// <summary>日志写入锁。转换器 stdout/stderr 回调运行在各自的线程池线程上，
+        /// StreamWriter 非线程安全，必须串行化写入；主线程的日志也走同一把锁。</summary>
+        private readonly object _logLock = new object();
+
         /// <summary>进度回调：(百分比 0~100, 描述文本)。由命令行接进度窗体；为 null 时不做任何事</summary>
         public Action<int, string> OnProgress;
 
@@ -79,10 +83,20 @@ namespace RevitTo3DTiles.Pipeline
 
         public void Log(string message)
         {
-            if (_log != null)
+            if (_log == null)
+                return;
+            lock (_logLock)
             {
-                _log.WriteLine(string.Format("[{0:HH:mm:ss}] {1}", DateTime.Now, message));
-                _log.Flush();
+                try
+                {
+                    _log.WriteLine(string.Format("[{0:HH:mm:ss}] {1}", DateTime.Now, message));
+                    _log.Flush();
+                }
+                catch
+                {
+                    // 日志是诊断旁路：写入失败（文件被占用/磁盘满/流已关闭）绝不能影响导出主流程，
+                    // 尤其不能把异常抛到转换器的异步读取线程上（未处理异常会终止进程）。
+                }
             }
         }
 

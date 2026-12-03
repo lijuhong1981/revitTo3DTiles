@@ -156,7 +156,7 @@ namespace RevitTo3DTiles.Output
                 ["asset"] = new JObject
                 {
                     ["version"] = "2.0",
-                    ["generator"] = "revitToGltf"
+                    ["generator"] = "revitTo3DTiles"
                 },
                 ["scene"] = 0,
                 ["scenes"] = new JArray { new JObject { ["nodes"] = new JArray { 0 } } },
@@ -377,12 +377,22 @@ namespace RevitTo3DTiles.Output
         {
             byte[] jsonBytes = Encoding.UTF8.GetBytes(gltf.ToString(Formatting.None));
             int jsonPad = (4 - jsonBytes.Length % 4) % 4;
-            uint jsonChunkLen = (uint)(jsonBytes.Length + jsonPad);
-
             int binPad = (int)((4 - binLength % 4) % 4);
-            uint binChunkLen = (uint)(binLength + binPad);
 
-            uint totalLength = 12u + 8u + jsonChunkLen + 8u + binChunkLen;
+            long jsonChunkLenLong = (long)jsonBytes.Length + jsonPad;
+            long binChunkLenLong = binLength + binPad;
+            long totalLengthLong = 12L + 8L + jsonChunkLenLong + 8L + binChunkLenLong;
+            // .glb 容器头/chunk 长度字段为 uint32，超过 4GiB 会静默溢出成非法文件；
+            // .gltf + 外部 .bin 不受此限，提示用户改用 .gltf 格式
+            if (totalLengthLong > uint.MaxValue)
+            {
+                throw new InvalidOperationException(string.Format(
+                    "glb 文件超过 4GiB 上限（{0:0.0}MB），请改用 .gltf + 外部 .bin 格式导出。",
+                    totalLengthLong / 1048576.0));
+            }
+            uint jsonChunkLen = (uint)jsonChunkLenLong;
+            uint binChunkLen = (uint)binChunkLenLong;
+            uint totalLength = (uint)totalLengthLong;
 
             using (var fs = new FileStream(glbPath, FileMode.Create, FileAccess.Write, FileShare.None, FileBufferSize))
             {

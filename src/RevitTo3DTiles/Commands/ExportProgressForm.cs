@@ -20,6 +20,9 @@ namespace RevitTo3DTiles.Commands
         private readonly Button _cancelButton;
         private readonly Stopwatch _watch = Stopwatch.StartNew();
 
+        /// <summary>已用时刷新定时器：转换器阶段只泵消息、不回报进度，靠它让"已用时"持续走动</summary>
+        private readonly Timer _elapsedTimer;
+
         /// <summary>用户点击「取消」后为 true，由导出循环轮询</summary>
         public volatile bool Cancelled;
 
@@ -52,6 +55,21 @@ namespace RevitTo3DTiles.Commands
             Controls.Add(_bar);
             Controls.Add(_detailLabel);
             Controls.Add(_cancelButton);
+
+            // 500ms 刷新已用时；窗体显示期间（含转换器 WaitForExit + DoEvents 轮询阶段）持续走动
+            _elapsedTimer = new Timer { Interval = 500 };
+            _elapsedTimer.Tick += (s, e) =>
+            {
+                if (!IsDisposed) _detailLabel.Text = ElapsedText();
+            };
+            _elapsedTimer.Start();
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing && _elapsedTimer != null)
+                _elapsedTimer.Dispose();
+            base.Dispose(disposing);
         }
 
         /// <summary>更新进度并泵一次消息（保持窗体可重绘、取消可点击）</summary>

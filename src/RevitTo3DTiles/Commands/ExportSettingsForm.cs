@@ -113,41 +113,17 @@ namespace RevitTo3DTiles.Commands
                 form.MinimizeBox = false;
                 form.StartPosition = FormStartPosition.CenterScreen;
 
-                // ---- 导出范围（水平一行）。
-                //      注意：RadioButton.AutoSize 必须显式设为 false 并同时给出 Width 与 Height ——
-                //      宽度需按最长的一项（"仅选中构件（最快）"，10 字）留足，否则会折行而第二行装不下。 ----
-                const int RadioHeight = 48;
-                var scopeGroup = new GroupBox { Text = "导出范围", Left = 12, Top = 12, Width = 1076, Height = 118 };
-                var radioFull = new RadioButton
-                {
-                    Text = "全模型（最慢）", Left = 25, Top = 58, Width = 280, Height = RadioHeight, AutoSize = false,
-                    Checked = (scopeChoice == 0),
-                    BackColor = System.Drawing.Color.Transparent
-                };
-                var radioView = new RadioButton
-                {
-                    Text = "当前视图可见（推荐）", Left = 325, Top = 58, Width = 340, Height = RadioHeight, AutoSize = false, Checked = (scopeChoice == 1),
-                    BackColor = System.Drawing.Color.Transparent
-                };
-                var radioSel = new RadioButton
-                {
-                    Text = "仅选中构件（最快）", Left = 690, Top = 58, Width = 380, Height = RadioHeight, AutoSize = false, Checked = (scopeChoice == 2),
-                    BackColor = System.Drawing.Color.Transparent
-                };
-                scopeGroup.Controls.Add(radioFull);
-                scopeGroup.Controls.Add(radioView);
-                scopeGroup.Controls.Add(radioSel);
+                // ---- 导出范围 / DetailLevel / 三角化精度：与 3D Tiles 弹窗共享同一控件组 ----
+                var tier = new TierControls(scopeChoice, chosenDetail, chosenTri);
 
-                // ---- 文件名（不含扩展名）。默认 <项目名>_<detail>_<tri>，随滑动条同步；
+                // ---- 文件名（不含扩展名）。默认 <项目名>_<detail>_<tri>，随精度联动；
                 //      一旦用户手工改动过，就不再自动改写。 ----
-                Func<string> triSlug = () => chosenTri.HasValue
-                    ? chosenTri.Value.ToString("0.00", CultureInfo.InvariantCulture) : "default";
-                Func<string> defaultName = () => projectName + "_" + DetailSlug(chosenDetail) + "_" + triSlug();
-                var nameLabel = new Label { Text = "文件名:", Left = 12, Top = 604, Width = 160 };
+                Func<string> defaultName = () => projectName + "_" + DetailSlug(tier.Detail) + "_" + TriSlug(tier.Tri);
+                var nameLabel = new Label { Text = "文件名:", Left = 12, Top = 620, Width = 160 };
                 var nameBox = new System.Windows.Forms.TextBox
                 {
                     Left = 12,
-                    Top = 632,
+                    Top = 648,
                     Width = 920,
                     Height = 32,
                     Text = defaultName()
@@ -163,90 +139,20 @@ namespace RevitTo3DTiles.Commands
                     nameBox.Text = defaultName();
                     suppressNameSync = false;
                 };
-
-                // ---- DetailLevel：只有 3 档，用单选比滑条更直观，且高度更矮（滑条含刻度约 84px） ----
-                var detailLabel = new Label { Text = "DetailLevel（视图详细程度）:", Left = 12, Top = 142, Width = 600 };
-                var radioCoarse = new RadioButton
-                {
-                    Text = "Coarse（最粗）", Left = 12, Top = 180, Width = 230, Height = RadioHeight, AutoSize = false,
-                    Checked = (chosenDetail == ViewDetailLevel.Coarse),
-                    BackColor = System.Drawing.Color.Transparent
-                };
-                var radioMedium = new RadioButton
-                {
-                    Text = "Medium（中等）", Left = 262, Top = 180, Width = 230, Height = RadioHeight, AutoSize = false,
-                    Checked = (chosenDetail == ViewDetailLevel.Medium),
-                    BackColor = System.Drawing.Color.Transparent
-                };
-                var radioFine = new RadioButton
-                {
-                    Text = "Fine（最细）", Left = 512, Top = 180, Width = 230, Height = RadioHeight, AutoSize = false, Checked = (chosenDetail == ViewDetailLevel.Fine),
-                    BackColor = System.Drawing.Color.Transparent
-                };
-                radioCoarse.CheckedChanged += (s, e) => { if (radioCoarse.Checked) { chosenDetail = ViewDetailLevel.Coarse; syncName(); } };
-                radioMedium.CheckedChanged += (s, e) => { if (radioMedium.Checked) { chosenDetail = ViewDetailLevel.Medium; syncName(); } };
-                radioFine.CheckedChanged += (s, e) => { if (radioFine.Checked) { chosenDetail = ViewDetailLevel.Fine; syncName(); } };
-
-                // 注意：TrackBar 在高 DPI 下实际高度约 64px（TickStyle.None），下一行需按 ~70px 预留。
-                // 勾选 = 用自定义精度(0~1)；不勾选 = 用 Revit 默认三角化（三角形更少、体积更小）。
-                var useTriCheck = new CheckBox
-                {
-                    Text = "使用自定义三角化精度（不勾选 = Revit 默认，三角形更少、体积更小）",
-                    Left = 12,
-                    Top = 248,
-                    Width = 880,
-                    AutoSize = true,
-                    Checked = chosenTri.HasValue
-                };
-                var triTrack = new TrackBar
-                {
-                    Left = 12,
-                    Top = 276,
-                    Width = 880,
-                    Minimum = 0,
-                    Maximum = 100,
-                    TickFrequency = 10,
-                    SmallChange = 1,
-                    LargeChange = 10,
-                    Value = chosenTri.HasValue ? (int)Math.Round(chosenTri.Value * 100) : 100,
-                    TickStyle = TickStyle.None,
-                    Enabled = chosenTri.HasValue
-                };
-                var triValue = new Label { Text = TriText(chosenTri), Left = 908, Top = 286, Width = 180 };
-                useTriCheck.CheckedChanged += (s, e) =>
-                {
-                    triTrack.Enabled = useTriCheck.Checked;
-                    if (useTriCheck.Checked)
-                    {
-                        chosenTri = triTrack.Value / 100.0;
-                        triValue.Text = chosenTri.Value.ToString("0.00", CultureInfo.InvariantCulture);
-                    }
-                    else
-                    {
-                        chosenTri = null;
-                        triValue.Text = "default";
-                    }
-                    syncName();
-                };
-                triTrack.ValueChanged += (s, e) =>
-                {
-                    chosenTri = triTrack.Value / 100.0;
-                    triValue.Text = chosenTri.Value.ToString("0.00", CultureInfo.InvariantCulture);
-                    syncName();
-                };
+                tier.Changed += syncName;
 
                 // ---- 输出目录 ----
-                var dirLabel = new Label { Text = "输出目录:", Left = 12, Top = 530, Width = 160 };
+                var dirLabel = new Label { Text = "输出目录:", Left = 12, Top = 546, Width = 160 };
                 var dirBox = new System.Windows.Forms.TextBox
                 {
                     Left = 12,
-                    Top = 558,
+                    Top = 574,
                     Width = 920,
                     Height = 32,
                     Text = chosenDir,
                     ReadOnly = true
                 };
-                var browseButton = new Button { Text = "浏览...", Left = 948, Top = 556, Width = 140, Height = 38 };
+                var browseButton = new Button { Text = "浏览...", Left = 948, Top = 572, Width = 140, Height = 38 };
                 browseButton.Click += (s, e) =>
                 {
                     using (var dlg = new System.Windows.Forms.FolderBrowserDialog())
@@ -258,8 +164,10 @@ namespace RevitTo3DTiles.Commands
                     }
                 };
 
-                // ---- 输出格式：.gltf（JSON + 外部 .bin + 贴图）或 .glb（单文件二进制） ----
-                var fmtLabel = new Label { Text = "格式:", Left = 12, Top = 346, Width = 60 };
+                // ---- 输出格式：.gltf（JSON + 外部 .bin + 贴图）或 .glb（单文件二进制）。
+                //      注意与上方 TrackBar 留足间距：高 DPI 下 TrackBar 实际高度可达 ~64px（底边约 340），
+                //      格式行从 356 开始，避免被滑块遮住。 ----
+                var fmtLabel = new Label { Text = "格式:", Left = 12, Top = 362, Width = 60 };
                 var radioGltf = new RadioButton
                 {
                     Text = ".gltf（JSON + 外部.bin）",
@@ -280,7 +188,7 @@ namespace RevitTo3DTiles.Commands
                 var fmtPanel = new System.Windows.Forms.FlowLayoutPanel
                 {
                     Left = 80,
-                    Top = 340,
+                    Top = 356,
                     Width = 1000,
                     Height = 34,
                     FlowDirection = FlowDirection.LeftToRight,
@@ -294,7 +202,7 @@ namespace RevitTo3DTiles.Commands
                 {
                     Text = "贴图分离（不勾选 = 内嵌进 .bin/.glb）",
                     Left = 12,
-                    Top = 388,
+                    Top = 404,
                     AutoSize = true,
                     Checked = chosenSeparateTex,
                     BackColor = System.Drawing.Color.Transparent
@@ -306,7 +214,7 @@ namespace RevitTo3DTiles.Commands
                 {
                     Text = "贴图标准化(尺寸2的幂归一化)",
                     Left = 12,
-                    Top = 424,
+                    Top = 440,
                     AutoSize = true,
                     Checked = chosenNormalizeTex,
                     BackColor = System.Drawing.Color.Transparent
@@ -318,7 +226,7 @@ namespace RevitTo3DTiles.Commands
                 {
                     Text = "Draco 几何压缩（体积 -80% 左右，需查看器支持解码）",
                     Left = 12,
-                    Top = 460,
+                    Top = 476,
                     AutoSize = true,
                     Checked = chosenDraco,
                     BackColor = System.Drawing.Color.Transparent
@@ -330,28 +238,26 @@ namespace RevitTo3DTiles.Commands
                 {
                     Text = "导出元数据（同名 .metadata）",
                     Left = 12,
-                    Top = 496,
+                    Top = 512,
                     AutoSize = true,
                     Checked = chosenMeta,
                     BackColor = System.Drawing.Color.Transparent
                 };
                 exportMetaCheck.CheckedChanged += (s, e) => { chosenMeta = exportMetaCheck.Checked; };
 
-                var okButton = new Button { Text = "导出", Left = 828, Top = 676, Width = 120, Height = 42 };
+                var okButton = new Button { Text = "导出", Left = 828, Top = 692, Width = 120, Height = 42 };
                 var cancelButton = new Button
                 {
                     Text = "取消",
                     Left = 960,
-                    Top = 676,
+                    Top = 692,
                     Width = 120,
                     Height = 42,
                     DialogResult = DialogResult.Cancel
                 };
                 okButton.Click += (s, e) =>
                 {
-                    scopeChoice = radioSel.Checked ? 2 : (radioFull.Checked ? 0 : 1);
-
-                    if (scopeChoice == 2)
+                    if (tier.ScopeChoice == 2)
                     {
                         ICollection<ElementId> selIds = uiDocument.Selection.GetElementIds();
                         if (selIds.Count == 0)
@@ -387,10 +293,10 @@ namespace RevitTo3DTiles.Commands
                     // 按域保存：公共项 + glTF 专属项；3D Tiles 域字段原样保留
                     AppSettings.Settings toSave = AppSettings.Load();
                     toSave.LastOutputDirectory = chosenDir;
-                    toSave.Scope = scopeChoice;
-                    toSave.DetailLevel = DetailSlug(chosenDetail);
-                    toSave.UseCustomTriangulate = chosenTri.HasValue;
-                    toSave.TriangulateLod = chosenTri ?? 1.0;
+                    toSave.Scope = tier.ScopeChoice;
+                    toSave.DetailLevel = DetailSlug(tier.Detail);
+                    toSave.UseCustomTriangulate = tier.Tri.HasValue;
+                    toSave.TriangulateLod = tier.Tri ?? 1.0;
                     toSave.Binary = chosenBinary;
                     toSave.ExportMetadata = chosenMeta;
                     toSave.SeparateTextures = chosenSeparateTex;
@@ -401,7 +307,14 @@ namespace RevitTo3DTiles.Commands
                     form.Close();
                 };
 
-                form.Controls.Add(scopeGroup);
+                form.Controls.Add(tier.ScopeGroup);
+                form.Controls.Add(tier.DetailLabel);
+                form.Controls.Add(tier.RadioCoarse);
+                form.Controls.Add(tier.RadioMedium);
+                form.Controls.Add(tier.RadioFine);
+                form.Controls.Add(tier.UseTriCheck);
+                form.Controls.Add(tier.TriTrack);
+                form.Controls.Add(tier.TriValue);
                 form.Controls.Add(nameLabel);
                 form.Controls.Add(nameBox);
                 form.Controls.Add(dirLabel);
@@ -413,38 +326,34 @@ namespace RevitTo3DTiles.Commands
                 form.Controls.Add(separateTexCheck);
                 form.Controls.Add(normalizeTexCheck);
                 form.Controls.Add(dracoCheck);
-                form.Controls.Add(detailLabel);
-                form.Controls.Add(radioCoarse);
-                form.Controls.Add(radioMedium);
-                form.Controls.Add(radioFine);
-                form.Controls.Add(useTriCheck);
-                form.Controls.Add(triTrack);
-                form.Controls.Add(triValue);
                 form.Controls.Add(okButton);
                 form.Controls.Add(cancelButton);
+                // tier 控件先加入（Z 序更靠前），格式行显式置顶，确保高 DPI 下 TrackBar 不会盖住它
+                fmtLabel.BringToFront();
+                fmtPanel.BringToFront();
                 form.AcceptButton = okButton;
                 form.CancelButton = cancelButton;
 
                 if (form.ShowDialog() != DialogResult.OK)
                     return null;
-            }
 
-            // 计算最终范围
-            var result = new ExportSettings
-            {
-                OutputDirectory = chosenDir,
-                FileName = chosenFile,
-                DetailLevel = chosenDetail,
-                TriangulateLod = chosenTri,
-                Binary = chosenBinary,
-                ExportMetadata = chosenMeta,
-                SeparateTextures = chosenSeparateTex,
-                NormalizeTextures = chosenNormalizeTex,
-                DracoCompression = chosenDraco
-            };
-            if (!ResolveScope(uiDocument, doc, scopeChoice, result))
-                return null;
-            return result;
+                // 计算最终范围
+                var result = new ExportSettings
+                {
+                    OutputDirectory = chosenDir,
+                    FileName = chosenFile,
+                    DetailLevel = tier.Detail,
+                    TriangulateLod = tier.Tri,
+                    Binary = chosenBinary,
+                    ExportMetadata = chosenMeta,
+                    SeparateTextures = chosenSeparateTex,
+                    NormalizeTextures = chosenNormalizeTex,
+                    DracoCompression = chosenDraco
+                };
+                if (!ResolveScope(uiDocument, doc, tier.ScopeChoice, result))
+                    return null;
+                return result;
+            }
         }
 
         // ==========================================================================================
@@ -477,7 +386,8 @@ namespace RevitTo3DTiles.Commands
             string lngText = projectGeo.HasValue ? projectGeo.Longitude.ToString("0.######", CultureInfo.InvariantCulture) : "0";
             string latText = projectGeo.HasValue ? projectGeo.Latitude.ToString("0.######", CultureInfo.InvariantCulture) : "0";
             string altText = projectGeo.HasValue ? projectGeo.Altitude.ToString("0.##", CultureInfo.InvariantCulture) : "0";
-            if (saved.TilesUseGeolocation && !double.IsNaN(saved.TilesLongitude) && saved.TilesLongitude != 0)
+            if (saved.TilesUseGeolocation && IsFinite(saved.TilesLongitude) && saved.TilesLongitude != 0
+                && IsFinite(saved.TilesLatitude) && IsFinite(saved.TilesAltitude))
             {
                 // 上次手改过的覆盖值优先回填
                 lngText = saved.TilesLongitude.ToString("0.######", CultureInfo.InvariantCulture);
@@ -493,7 +403,9 @@ namespace RevitTo3DTiles.Commands
             double? projectNorth = GeoLocation.ReadTrueNorthAngle(doc);
             bool northAvailable = projectNorth.HasValue && Math.Abs(projectNorth.Value) > 0.01;
             bool chosenNorth = saved.TilesRotateToNorth && northAvailable;
-            double chosenTileSizeMb = saved.TilesTileSizeMb > 0 ? saved.TilesTileSizeMb : 10;
+            double chosenTileSizeMb = (IsFinite(saved.TilesTileSizeMb)
+                && saved.TilesTileSizeMb >= 1 && saved.TilesTileSizeMb <= 2048)
+                ? saved.TilesTileSizeMb : 10;
 
             using (var form = new System.Windows.Forms.Form())
             {
@@ -504,35 +416,12 @@ namespace RevitTo3DTiles.Commands
                 form.MinimizeBox = false;
                 form.StartPosition = FormStartPosition.CenterScreen;
 
-                const int RadioHeight = 48;
-
-                // ---- 导出范围（与 glTF 弹窗一致） ----
-                var scopeGroup = new GroupBox { Text = "导出范围", Left = 12, Top = 12, Width = 1076, Height = 118 };
-                var radioFull = new RadioButton
-                {
-                    Text = "全模型（最慢）", Left = 25, Top = 58, Width = 280, Height = RadioHeight, AutoSize = false,
-                    Checked = (scopeChoice == 0),
-                    BackColor = System.Drawing.Color.Transparent
-                };
-                var radioView = new RadioButton
-                {
-                    Text = "当前视图可见（推荐）", Left = 325, Top = 58, Width = 340, Height = RadioHeight, AutoSize = false, Checked = (scopeChoice == 1),
-                    BackColor = System.Drawing.Color.Transparent
-                };
-                var radioSel = new RadioButton
-                {
-                    Text = "仅选中构件（最快）", Left = 690, Top = 58, Width = 380, Height = RadioHeight, AutoSize = false, Checked = (scopeChoice == 2),
-                    BackColor = System.Drawing.Color.Transparent
-                };
-                scopeGroup.Controls.Add(radioFull);
-                scopeGroup.Controls.Add(radioView);
-                scopeGroup.Controls.Add(radioSel);
+                // ---- 导出范围 / DetailLevel / 三角化精度：与 glTF 弹窗共享同一控件组 ----
+                var tier = new TierControls(scopeChoice, chosenDetail, chosenTri);
 
                 // ---- 输出目录名（最终目录 = 输出路径\目录名，视觉排在下方）。默认沿用 glTF
                 //      输出文件名 + "_3dtiles"，随精度联动；一旦用户手工改动过，就不再自动改写。 ----
-                Func<string> triSlug = () => chosenTri.HasValue
-                    ? chosenTri.Value.ToString("0.00", CultureInfo.InvariantCulture) : "default";
-                Func<string> defaultFolderName = () => projectName + "_" + DetailSlug(chosenDetail) + "_" + triSlug() + "_3dtiles";
+                Func<string> defaultFolderName = () => projectName + "_" + DetailSlug(tier.Detail) + "_" + TriSlug(tier.Tri) + "_3dtiles";
                 var folderNameLabel = new Label { Text = "输出目录名:", Left = 12, Top = 772, Width = 160, Height = 30 };
                 var folderNameBox = new System.Windows.Forms.TextBox
                 {
@@ -553,65 +442,7 @@ namespace RevitTo3DTiles.Commands
                     folderNameBox.Text = defaultFolderName();
                     suppressNameSync = false;
                 };
-
-                // ---- DetailLevel（与 glTF 弹窗一致） ----
-                var detailLabel = new Label { Text = "DetailLevel（视图详细程度）:", Left = 12, Top = 142, Width = 600 };
-                var radioCoarse = new RadioButton
-                {
-                    Text = "Coarse（最粗）", Left = 12, Top = 180, Width = 230, Height = RadioHeight, AutoSize = false,
-                    Checked = (chosenDetail == ViewDetailLevel.Coarse),
-                    BackColor = System.Drawing.Color.Transparent
-                };
-                var radioMedium = new RadioButton
-                {
-                    Text = "Medium（中等）", Left = 262, Top = 180, Width = 230, Height = RadioHeight, AutoSize = false,
-                    Checked = (chosenDetail == ViewDetailLevel.Medium),
-                    BackColor = System.Drawing.Color.Transparent
-                };
-                var radioFine = new RadioButton
-                {
-                    Text = "Fine（最细）", Left = 512, Top = 180, Width = 230, Height = RadioHeight, AutoSize = false, Checked = (chosenDetail == ViewDetailLevel.Fine),
-                    BackColor = System.Drawing.Color.Transparent
-                };
-                radioCoarse.CheckedChanged += (s, e) => { if (radioCoarse.Checked) { chosenDetail = ViewDetailLevel.Coarse; syncName(); } };
-                radioMedium.CheckedChanged += (s, e) => { if (radioMedium.Checked) { chosenDetail = ViewDetailLevel.Medium; syncName(); } };
-                radioFine.CheckedChanged += (s, e) => { if (radioFine.Checked) { chosenDetail = ViewDetailLevel.Fine; syncName(); } };
-
-                // ---- 三角化精度（与 glTF 弹窗一致） ----
-                var useTriCheck = new CheckBox
-                {
-                    Text = "使用自定义三角化精度（不勾选 = Revit 默认，三角形更少、体积更小）",
-                    Left = 12, Top = 248, Width = 880, AutoSize = true, Checked = chosenTri.HasValue
-                };
-                var triTrack = new TrackBar
-                {
-                    Left = 12, Top = 276, Width = 880, Minimum = 0, Maximum = 100,
-                    TickFrequency = 10, SmallChange = 1, LargeChange = 10,
-                    Value = chosenTri.HasValue ? (int)Math.Round(chosenTri.Value * 100) : 100,
-                    TickStyle = TickStyle.None, Enabled = chosenTri.HasValue
-                };
-                var triValue = new Label { Text = TriText(chosenTri), Left = 908, Top = 286, Width = 180 };
-                useTriCheck.CheckedChanged += (s, e) =>
-                {
-                    triTrack.Enabled = useTriCheck.Checked;
-                    if (useTriCheck.Checked)
-                    {
-                        chosenTri = triTrack.Value / 100.0;
-                        triValue.Text = chosenTri.Value.ToString("0.00", CultureInfo.InvariantCulture);
-                    }
-                    else
-                    {
-                        chosenTri = null;
-                        triValue.Text = "default";
-                    }
-                    syncName();
-                };
-                triTrack.ValueChanged += (s, e) =>
-                {
-                    chosenTri = triTrack.Value / 100.0;
-                    triValue.Text = chosenTri.Value.ToString("0.00", CultureInfo.InvariantCulture);
-                    syncName();
-                };
+                tier.Changed += syncName;
 
                 // ---- 3D Tiles 专属：BIM 属性（高DPI下TrackBar实际高约80px，需留足间距） ----
                 var metaCheck = new CheckBox
@@ -764,9 +595,7 @@ namespace RevitTo3DTiles.Commands
                 double? chosenNorthRotation = null;
                 okButton.Click += (s, e) =>
                 {
-                    scopeChoice = radioSel.Checked ? 2 : (radioFull.Checked ? 0 : 1);
-
-                    if (scopeChoice == 2)
+                    if (tier.ScopeChoice == 2)
                     {
                         ICollection<ElementId> selIds = uiDocument.Selection.GetElementIds();
                         if (selIds.Count == 0)
@@ -801,6 +630,7 @@ namespace RevitTo3DTiles.Commands
                         if (!double.TryParse(lngBox.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out lng)
                             || !double.TryParse(latBox.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out lat)
                             || !double.TryParse(altBox.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out alt)
+                            || !IsFinite(lng) || !IsFinite(lat) || !IsFinite(alt)
                             || lng < -180 || lng > 180 || lat < -90 || lat > 90)
                         {
                             MessageBox.Show(form, "地理位置无效：经度 ∈ [-180,180]、纬度 ∈ [-90,90]、海拔为数字（小数点用 . ）。",
@@ -819,6 +649,7 @@ namespace RevitTo3DTiles.Commands
                     if (string.IsNullOrEmpty(tsText))
                         parsedTileSizeMb = 10;
                     else if (!double.TryParse(tsText, NumberStyles.Float, CultureInfo.InvariantCulture, out parsedTileSizeMb)
+                        || !IsFinite(parsedTileSizeMb)
                         || parsedTileSizeMb < 1 || parsedTileSizeMb > 2048)
                     {
                         MessageBox.Show(form, "单瓦片容量需为 1~2048 之间的数字（MB，小数点用 . ），留空使用默认 10。",
@@ -836,10 +667,10 @@ namespace RevitTo3DTiles.Commands
                     //（输出路径只持久化基础目录，目录名每次按默认名重新生成，与 glTF 文件名一致不落盘）
                     AppSettings.Settings toSave = AppSettings.Load();
                     toSave.TilesLastOutputDirectory = chosenBaseDir;
-                    toSave.Scope = scopeChoice;
-                    toSave.DetailLevel = DetailSlug(chosenDetail);
-                    toSave.UseCustomTriangulate = chosenTri.HasValue;
-                    toSave.TriangulateLod = chosenTri ?? 1.0;
+                    toSave.Scope = tier.ScopeChoice;
+                    toSave.DetailLevel = DetailSlug(tier.Detail);
+                    toSave.UseCustomTriangulate = tier.Tri.HasValue;
+                    toSave.TriangulateLod = tier.Tri ?? 1.0;
                     toSave.TilesExportMetadata = metaCheck.Checked;
                     toSave.TilesUseGeolocation = useGeoCheck.Checked;
                     toSave.TilesClampToGround = clampCheck.Checked;
@@ -860,14 +691,14 @@ namespace RevitTo3DTiles.Commands
                     form.Close();
                 };
 
-                form.Controls.Add(scopeGroup);
-                form.Controls.Add(detailLabel);
-                form.Controls.Add(radioCoarse);
-                form.Controls.Add(radioMedium);
-                form.Controls.Add(radioFine);
-                form.Controls.Add(useTriCheck);
-                form.Controls.Add(triTrack);
-                form.Controls.Add(triValue);
+                form.Controls.Add(tier.ScopeGroup);
+                form.Controls.Add(tier.DetailLabel);
+                form.Controls.Add(tier.RadioCoarse);
+                form.Controls.Add(tier.RadioMedium);
+                form.Controls.Add(tier.RadioFine);
+                form.Controls.Add(tier.UseTriCheck);
+                form.Controls.Add(tier.TriTrack);
+                form.Controls.Add(tier.TriValue);
                 form.Controls.Add(metaCheck);
                 form.Controls.Add(useGeoCheck);   // 标题勾选框（表单子控件，压在分组框边框线上）
                 form.Controls.Add(geoGroup);
@@ -895,8 +726,8 @@ namespace RevitTo3DTiles.Commands
                 var result = new ExportSettings
                 {
                     OutputDirectory = System.IO.Path.Combine(chosenBaseDir, chosenFolderName),
-                    DetailLevel = chosenDetail,
-                    TriangulateLod = chosenTri,
+                    DetailLevel = tier.Detail,
+                    TriangulateLod = tier.Tri,
                     TilesExportMetadata = metaCheck.Checked,
                     GeoLocation = chosenGeo,
                     TilesClampToGround = clampCheck.Checked,
@@ -905,7 +736,7 @@ namespace RevitTo3DTiles.Commands
                     TilesDracoCompression = dracoCheck.Checked,
                     TilesTextureAtlas = atlasCheck.Checked
                 };
-                if (!ResolveScope(uiDocument, doc, scopeChoice, result))
+                if (!ResolveScope(uiDocument, doc, tier.ScopeChoice, result))
                     return null;
                 return result;
             }
@@ -914,6 +745,144 @@ namespace RevitTo3DTiles.Commands
         // ==========================================================================================
         // 共享助手
         // ==========================================================================================
+
+        /// <summary>
+        /// glTF / 3D Tiles 弹窗共用的控件组：导出范围、DetailLevel、三角化精度。
+        /// 布局位置与两模式保持一致；状态由控件自身维护，变更时触发 Changed 供文件名/目录名联动。
+        /// </summary>
+        private sealed class TierControls
+        {
+            private const int RadioHeight = 48;
+
+            public readonly GroupBox ScopeGroup;
+            public readonly RadioButton RadioFull;
+            public readonly RadioButton RadioView;
+            public readonly RadioButton RadioSel;
+            public readonly Label DetailLabel;
+            public readonly RadioButton RadioCoarse;
+            public readonly RadioButton RadioMedium;
+            public readonly RadioButton RadioFine;
+            public readonly CheckBox UseTriCheck;
+            public readonly TrackBar TriTrack;
+            public readonly Label TriValue;
+
+            public ViewDetailLevel Detail { get; private set; }
+            public double? Tri { get; private set; }
+            public event Action Changed;
+
+            public TierControls(int scopeChoice, ViewDetailLevel detail, double? tri)
+            {
+                Detail = detail;
+                Tri = tri;
+
+                // 注意：RadioButton.AutoSize 必须显式设为 false 并同时给出 Width 与 Height，
+                // 宽度按最长的一项（"仅选中构件（最快）"）留足，否则高 DPI 下会折行。
+                ScopeGroup = new GroupBox { Text = "导出范围", Left = 12, Top = 12, Width = 1076, Height = 118 };
+                RadioFull = new RadioButton
+                {
+                    Text = "全模型（最慢）", Left = 25, Top = 58, Width = 280, Height = RadioHeight,
+                    AutoSize = false, Checked = (scopeChoice == 0), BackColor = System.Drawing.Color.Transparent
+                };
+                RadioView = new RadioButton
+                {
+                    Text = "当前视图可见（推荐）", Left = 325, Top = 58, Width = 340, Height = RadioHeight,
+                    AutoSize = false, Checked = (scopeChoice == 1), BackColor = System.Drawing.Color.Transparent
+                };
+                RadioSel = new RadioButton
+                {
+                    Text = "仅选中构件（最快）", Left = 690, Top = 58, Width = 380, Height = RadioHeight,
+                    AutoSize = false, Checked = (scopeChoice == 2), BackColor = System.Drawing.Color.Transparent
+                };
+                ScopeGroup.Controls.Add(RadioFull);
+                ScopeGroup.Controls.Add(RadioView);
+                ScopeGroup.Controls.Add(RadioSel);
+
+                DetailLabel = new Label { Text = "DetailLevel（视图详细程度）:", Left = 12, Top = 142, Width = 600 };
+                RadioCoarse = new RadioButton
+                {
+                    Text = "Coarse（最粗）", Left = 12, Top = 180, Width = 230, Height = RadioHeight,
+                    AutoSize = false, Checked = (detail == ViewDetailLevel.Coarse),
+                    BackColor = System.Drawing.Color.Transparent
+                };
+                RadioMedium = new RadioButton
+                {
+                    Text = "Medium（中等）", Left = 262, Top = 180, Width = 230, Height = RadioHeight,
+                    AutoSize = false, Checked = (detail == ViewDetailLevel.Medium),
+                    BackColor = System.Drawing.Color.Transparent
+                };
+                RadioFine = new RadioButton
+                {
+                    Text = "Fine（最细）", Left = 512, Top = 180, Width = 230, Height = RadioHeight,
+                    AutoSize = false, Checked = (detail == ViewDetailLevel.Fine),
+                    BackColor = System.Drawing.Color.Transparent
+                };
+                RadioCoarse.CheckedChanged += (s, e) => { if (RadioCoarse.Checked) { Detail = ViewDetailLevel.Coarse; RaiseChanged(); } };
+                RadioMedium.CheckedChanged += (s, e) => { if (RadioMedium.Checked) { Detail = ViewDetailLevel.Medium; RaiseChanged(); } };
+                RadioFine.CheckedChanged += (s, e) => { if (RadioFine.Checked) { Detail = ViewDetailLevel.Fine; RaiseChanged(); } };
+
+                // 注意：TrackBar 在高 DPI 下实际高度约 64px（TickStyle.None），下一行需按 ~70px 预留。
+                // 勾选 = 用自定义精度(0~1)；不勾选 = 用 Revit 默认三角化（三角形更少、体积更小）。
+                UseTriCheck = new CheckBox
+                {
+                    Text = "使用自定义三角化精度（不勾选 = Revit 默认，三角形更少、体积更小）",
+                    Left = 12, Top = 248, Width = 880, AutoSize = true, Checked = tri.HasValue
+                };
+                TriTrack = new TrackBar
+                {
+                    Left = 12, Top = 276, Width = 880, Minimum = 0, Maximum = 100,
+                    TickFrequency = 10, SmallChange = 1, LargeChange = 10,
+                    Value = tri.HasValue ? (int)Math.Round(tri.Value * 100) : 100,
+                    TickStyle = TickStyle.None, Enabled = tri.HasValue
+                };
+                TriValue = new Label { Text = TriText(tri), Left = 908, Top = 286, Width = 180 };
+
+                UseTriCheck.CheckedChanged += (s, e) =>
+                {
+                    TriTrack.Enabled = UseTriCheck.Checked;
+                    if (UseTriCheck.Checked)
+                    {
+                        Tri = TriTrack.Value / 100.0;
+                        TriValue.Text = TriSlug(Tri);
+                    }
+                    else
+                    {
+                        Tri = null;
+                        TriValue.Text = TriSlug(Tri);
+                    }
+                    RaiseChanged();
+                };
+                TriTrack.ValueChanged += (s, e) =>
+                {
+                    Tri = TriTrack.Value / 100.0;
+                    TriValue.Text = TriSlug(Tri);
+                    RaiseChanged();
+                };
+            }
+
+            /// <summary>当前导出范围：0=全模型 1=视图可见 2=选中构件</summary>
+            public int ScopeChoice
+            {
+                get { return RadioSel.Checked ? 2 : (RadioFull.Checked ? 0 : 1); }
+            }
+
+            private void RaiseChanged()
+            {
+                Action handler = Changed;
+                if (handler != null) handler();
+            }
+        }
+
+        /// <summary>三角化精度文件名段（null=default，与界面显示一致）</summary>
+        internal static string TriSlug(double? triangulateLod)
+        {
+            return ExportNaming.TriSlug(triangulateLod);
+        }
+
+        /// <summary>是否为有限数值（排除 NaN/Infinity，避免绕过区间校验传给转换器）</summary>
+        private static bool IsFinite(double value)
+        {
+            return !double.IsNaN(value) && !double.IsInfinity(value);
+        }
 
         /// <summary>按弹窗选择解析导出范围；范围为空时弹提示并返回 false</summary>
         private static bool ResolveScope(UIDocument uiDocument, Document doc, int scopeChoice, ExportSettings settings)
@@ -962,17 +931,18 @@ namespace RevitTo3DTiles.Commands
         /// <summary>持久化字符串 → ViewDetailLevel（非法值回退 Fine）</summary>
         internal static ViewDetailLevel ParseDetail(string slug)
         {
-            if (slug == "coarse") return ViewDetailLevel.Coarse;
-            if (slug == "medium") return ViewDetailLevel.Medium;
-            return ViewDetailLevel.Fine;
+            switch (ExportNaming.NormalizeDetailSlug(slug))
+            {
+                case "coarse": return ViewDetailLevel.Coarse;
+                case "medium": return ViewDetailLevel.Medium;
+                default: return ViewDetailLevel.Fine;
+            }
         }
 
         /// <summary>三角化精度显示文本（null=Revit 默认）</summary>
         internal static string TriText(double? triangulateLod)
         {
-            return triangulateLod.HasValue
-                ? triangulateLod.Value.ToString("0.00", CultureInfo.InvariantCulture)
-                : "default";
+            return ExportNaming.TriSlug(triangulateLod);
         }
     }
 }

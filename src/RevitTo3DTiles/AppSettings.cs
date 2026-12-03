@@ -78,8 +78,14 @@ namespace RevitTo3DTiles
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(SettingsFile));
-                File.WriteAllText(SettingsFile,
+                // 原子写：先写临时文件再替换，避免进程中断留下半截 JSON（Load 会回退默认值）
+                string tempFile = SettingsFile + ".tmp";
+                File.WriteAllText(tempFile,
                     JsonConvert.SerializeObject(settings, Formatting.Indented));
+                if (File.Exists(SettingsFile))
+                    File.Replace(tempFile, SettingsFile, null);
+                else
+                    File.Move(tempFile, SettingsFile);
             }
             catch
             {

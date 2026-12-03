@@ -51,6 +51,14 @@ namespace RevitTo3DTiles.Extraction
             s_transformLogCount = 0;
             s_sigLogCount = 0;
             s_placementDiagDone = false;
+            // 直纹面采样备忘持有 Revit Face，跨导出/文档关闭不应继续引用
+            s_ruledMemoFace = null;
+            s_ruledMemoA = null;
+            s_ruledMemoB = null;
+            // 贴图缓存与各模块诊断计数同样按导出重置：缓存持有贴图字节，跨导出累积会持续占内存
+            TextureExtractor.ResetForNewExport();
+            MaterialExtractor.ResetDiagnostics();
+            MetadataCollector.ResetDiagnostics();
             var options = new Options
             {
                 ComputeReferences = false,
@@ -106,6 +114,11 @@ namespace RevitTo3DTiles.Extraction
                         continue;
 
                     ExtractUnique(element, options, result, context, settings);
+                }
+                catch (OperationCanceledException)
+                {
+                    // 取消必须向上传播，不能被下面的通用 catch 当成"跳过元素"吞掉
+                    throw;
                 }
                 catch (Exception ex)
                 {
@@ -610,15 +623,30 @@ namespace RevitTo3DTiles.Extraction
         /// </summary>
         private static void TrimPrimitives(ExtractResult result, GltfExportContext context)
         {
-            long before = GC.GetTotalMemory(false);
+            long before = 0, after = 0;
             foreach (RevitElementNode node in result.UniqueNodes)
                 foreach (RevitPrimitive primitive in node.Primitives)
+                {
+                    before += PrimitiveCapacityBytes(primitive);
                     TrimPrimitive(primitive);
+                    after += PrimitiveCapacityBytes(primitive);
+                }
             foreach (RevitSharedMesh mesh in result.SharedMeshes)
                 foreach (RevitPrimitive primitive in mesh.Primitives)
+                {
+                    before += PrimitiveCapacityBytes(primitive);
                     TrimPrimitive(primitive);
-            long after = GC.GetTotalMemory(false);
-            context.Log(string.Format("几何内存整理: {0:0.0}MB → {1:0.0}MB", before / 1048576.0, after / 1048576.0));
+                    after += PrimitiveCapacityBytes(primitive);
+                }
+            context.Log(string.Format("几何内存整理: 列表容量 {0:0.0}MB → {1:0.0}MB（释放 {2:0.0}MB 冗余容量）",
+                before / 1048576.0, after / 1048576.0, (before - after) / 1048576.0));
+        }
+
+        /// <summary>图元各 List 当前容量占用的字节数（float/uint 均为 4 字节）</summary>
+        private static long PrimitiveCapacityBytes(RevitPrimitive primitive)
+        {
+            return (long)(primitive.Positions.Capacity + primitive.Normals.Capacity
+                          + primitive.Uvs.Capacity + primitive.Indices.Capacity) * 4;
         }
 
         private static void TrimPrimitive(RevitPrimitive primitive)
@@ -689,53 +717,70 @@ namespace RevitTo3DTiles.Extraction
 
                 Material material = doc.GetElement(face.MaterialElementId) as Material;
                 RevitPrimitive primitive = GetOrCreatePrimitive(primitives, material, doc, context);
+                // 无贴图的材质不需要 UV：跳过 face.Project 与 UV 写出，直接省掉逐顶点投影和约 8B/顶点
+                bool hasTexture = primitive.HasTexture;
 
                 Mesh mesh = TriangulateFace(face, triangulateLod);
                 if (mesh == null || mesh.NumTriangles == 0) continue;
 
                 // 逐三角形投影到面的参数域（英尺制），除以贴图真实世界缩放得到"贴图重复次数"。
                 // 不再归一化到[0,1]——那会让整张贴图拉伸铺满每个面；真实世界UV保留比例与平铺。
-                double scaleU = primitive.TextureRealWorldScaleU;
-                double scaleV = primitive.TextureRealWorldScaleV;
-                if (scaleU <= 1e-6) scaleU = 1.0;
-                if (scaleV <= 1e-6) scaleV = 1.0;
+                double scaleU = 1.0;
+                double scaleV = 1.0;
+                if (hasTexture)
+                {
+                    scaleU = primitive.TextureRealWorldScaleU;
+                    scaleV = primitive.TextureRealWorldScaleV;
+                    if (scaleU <= 1e-6) scaleU = 1.0;
+                    if (scaleV <= 1e-6) scaleV = 1.0;
+                }
 
                 var triangles = new List<XYZ[]>();
-                var triangleUvs = new List<UV[]>();
+                var triangleUvs = hasTexture ? new List<UV[]>() : null;
 
                 for (int t = 0; t < mesh.NumTriangles; t++)
                 {
                     var triangle = mesh.get_Triangle(t);
                     var points = new XYZ[3];
-                    var uvs = new UV[3];
+                    UV[] uvs = hasTexture ? new UV[3] : null;
                     for (int j = 0; j < 3; j++)
                     {
-                        XYZ point = transform.OfPoint(triangle.get_Vertex(j));
-                        points[j] = point;
-                        UV uv = ProjectUV(face, point);
-                        uvs[j] = new UV(uv.U / scaleU, uv.V / scaleV);
+                        XYZ sourcePoint = triangle.get_Vertex(j);
+                        // UV 必须用「面自身坐标系」中的点计算：face 与 get_Geometry / GetInstanceGeometry
+                        // 返回的三角形同属一个坐标系（模型坐标）。实例化路径中 transform = toFamily，
+                        // 若先把点变换到族坐标再投影，会与 face 的坐标系错位——共享网格的 UV 将随首个
+                        // 实例的旋转/平移整体偏移（旋转实例的贴图方向也会错）。故先投影、后变换。
+                        if (hasTexture)
+                        {
+                            UV uv = ProjectUV(face, sourcePoint);
+                            uvs[j] = new UV(uv.U / scaleU, uv.V / scaleV);
+                        }
+                        points[j] = transform.OfPoint(sourcePoint);
                     }
                     triangles.Add(points);
-                    triangleUvs.Add(uvs);
+                    if (hasTexture) triangleUvs.Add(uvs);
                 }
 
                 // 诊断 + 兜底：整面 UV 全为 0（face.Project 与各面型回退都失败）时，
                 // 降级为按面自身三角形拟合平面的投影重建 UV——曲面会有拉伸，但英尺线性映射
                 // 配合真实世界缩放仍能正确平铺，远优于贴图退化成单点（限流只影响日志，不影响修复）。
-                bool allZero = true;
-                for (int i = 0; i < triangleUvs.Count && allZero; i++)
-                    for (int j = 0; j < 3 && allZero; j++)
-                        if (Math.Abs(triangleUvs[i][j].U) > 1e-9 || Math.Abs(triangleUvs[i][j].V) > 1e-9)
-                            allZero = false;
-                if (allZero)
+                if (hasTexture)
                 {
-                    RepairPlanarUV(triangles, triangleUvs, scaleU, scaleV);
-                    if (s_uvFailCount < 8)
+                    bool allZero = true;
+                    for (int i = 0; i < triangleUvs.Count && allZero; i++)
+                        for (int j = 0; j < 3 && allZero; j++)
+                            if (Math.Abs(triangleUvs[i][j].U) > 1e-9 || Math.Abs(triangleUvs[i][j].V) > 1e-9)
+                                allZero = false;
+                    if (allZero)
                     {
-                        s_uvFailCount++;
-                        context.Log(string.Format("UV投影全零面[{0}]: 面类型={1} 三角形={2} 顶点示例={3}，已降级平面投影",
-                            material != null ? material.Name : "null", face.GetType().Name, mesh.NumTriangles,
-                            mesh.Vertices.Count > 0 ? mesh.Vertices[0].ToString() : "n/a"));
+                        RepairPlanarUV(triangles, triangleUvs, scaleU, scaleV);
+                        if (s_uvFailCount < 8)
+                        {
+                            s_uvFailCount++;
+                            context.Log(string.Format("UV投影全零面[{0}]: 面类型={1} 三角形={2} 顶点示例={3}，已降级平面投影",
+                                material != null ? material.Name : "null", face.GetType().Name, mesh.NumTriangles,
+                                mesh.Vertices.Count > 0 ? mesh.Vertices[0].ToString() : "n/a"));
+                        }
                     }
                 }
 
@@ -753,7 +798,8 @@ namespace RevitTo3DTiles.Extraction
 
                     for (int j = 0; j < 3; j++)
                     {
-                        primitive.Indices.Add(GetOrAddVertex(primitive, weld, triangles[t][j], normal, triangleUvs[t][j]));
+                        primitive.Indices.Add(GetOrAddVertex(primitive, weld, triangles[t][j], normal,
+                            hasTexture ? triangleUvs[t][j] : default(UV), hasTexture));
                     }
                 }
             }
@@ -764,6 +810,7 @@ namespace RevitTo3DTiles.Extraction
             Dictionary<string, RevitPrimitive> primitives, GltfExportContext context)
         {
             RevitPrimitive primitive = GetOrCreatePrimitive(primitives, null, doc, context);
+            bool hasTexture = primitive.HasTexture;
             for (int t = 0; t < mesh.NumTriangles; t++)
             {
                 var triangle = mesh.get_Triangle(t);
@@ -774,9 +821,9 @@ namespace RevitTo3DTiles.Extraction
                 normal = normal.GetLength() > 1e-12 ? normal.Normalize() : XYZ.BasisZ;
 
                 uint baseIndex = (uint)(primitive.Positions.Count / 3);
-                AddVertex(primitive, p0, normal, new UV(0, 0));
-                AddVertex(primitive, p1, normal, new UV(1, 0));
-                AddVertex(primitive, p2, normal, new UV(0, 1));
+                AddVertex(primitive, p0, normal, new UV(0, 0), hasTexture);
+                AddVertex(primitive, p1, normal, new UV(1, 0), hasTexture);
+                AddVertex(primitive, p2, normal, new UV(0, 1), hasTexture);
                 primitive.Indices.Add(baseIndex);
                 primitive.Indices.Add(baseIndex + 1);
                 primitive.Indices.Add(baseIndex + 2);
@@ -1035,8 +1082,8 @@ namespace RevitTo3DTiles.Extraction
             return result;
         }
 
-        /// <summary>顶点写入并按英尺→米换算</summary>
-        private static void AddVertex(RevitPrimitive primitive, XYZ point, XYZ normal, UV uv)
+        /// <summary>顶点写入并按英尺→米换算；addUv=false 时跳过 UV（无贴图材质）</summary>
+        private static void AddVertex(RevitPrimitive primitive, XYZ point, XYZ normal, UV uv, bool addUv)
         {
             primitive.Positions.Add((float)(point.X * FeetToMeter));
             primitive.Positions.Add((float)(point.Y * FeetToMeter));
@@ -1044,8 +1091,11 @@ namespace RevitTo3DTiles.Extraction
             primitive.Normals.Add((float)normal.X);
             primitive.Normals.Add((float)normal.Y);
             primitive.Normals.Add((float)normal.Z);
-            primitive.Uvs.Add((float)uv.U);
-            primitive.Uvs.Add((float)uv.V);
+            if (addUv)
+            {
+                primitive.Uvs.Add((float)uv.U);
+                primitive.Uvs.Add((float)uv.V);
+            }
         }
 
         /// <summary>
@@ -1054,7 +1104,7 @@ namespace RevitTo3DTiles.Extraction
         /// 曲线面的UV接缝（同一位置对应两个UV）会取其一，属可接受近似，不影响几何正确性。
         /// </summary>
         private static uint GetOrAddVertex(RevitPrimitive primitive, Dictionary<(int, int, int), uint> weld,
-            XYZ point, XYZ normal, UV uv)
+            XYZ point, XYZ normal, UV uv, bool addUv)
         {
             var key = (
                 (int)Math.Round(point.X * FeetToMeter * WeldScale),
@@ -1065,7 +1115,7 @@ namespace RevitTo3DTiles.Extraction
                 return index;
 
             index = (uint)(primitive.Positions.Count / 3);
-            AddVertex(primitive, point, normal, uv);
+            AddVertex(primitive, point, normal, uv, addUv);
             weld[key] = index;
             return index;
         }

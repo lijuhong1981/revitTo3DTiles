@@ -67,9 +67,7 @@ namespace RevitTo3DTiles.Pipeline
         /// <summary>格式化为 -lla 参数值（不变文化，6 位小数足够米级精度）</summary>
         public string ToArgument()
         {
-            return string.Format(System.Globalization.CultureInfo.InvariantCulture,
-                "{0:0.######},{1:0.######},{2:0.##}",
-                Longitude, Latitude, Altitude);
+            return GeoLocationFormat.ToLngLatAlt(Longitude, Latitude, Altitude);
         }
 
         /// <summary>

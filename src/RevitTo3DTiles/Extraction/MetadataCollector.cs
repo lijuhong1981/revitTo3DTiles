@@ -17,6 +17,12 @@ namespace RevitTo3DTiles.Extraction
         /// <summary>诊断日志计数（限制输出，避免刷屏）</summary>
         private static int s_logCount = 0;
 
+        /// <summary>每次导出开始时重置诊断计数，确保每次导出都能看到降级日志</summary>
+        internal static void ResetDiagnostics()
+        {
+            s_logCount = 0;
+        }
+
         /// <summary>采集唯一构件（系统族/就地族等）的元数据</summary>
         public static ElementMetadata FromElement(Element element, GltfExportContext context)
         {

@@ -34,8 +34,10 @@
     <WarningLevel>4</WarningLevel>
   </PropertyGroup>
   <ItemGroup>
-    <Reference Include="Newtonsoft.Json, Version=13.0.0.0, Culture=neutral, PublicKeyToken=30ad4fe6b2a6aeed, processorArchitecture=MSIL">
-      <HintPath>..\..\packages\Newtonsoft.Json.13.0.3\lib\net45\Newtonsoft.Json.dll</HintPath>
+    <!-- 直接引用 Revit 自带的 Newtonsoft.Json（Revit 2020 为 9.0.0.0），
+         不再经 NuGet 引入 13.x：发布包无需额外携带该 DLL，也不会因版本不匹配而加载失败 -->
+    <Reference Include="Newtonsoft.Json">
+      <HintPath>$(RevitInstallDir)\NewtonSoft.Json.dll</HintPath>
       <Private>False</Private>
     </Reference>
     <Reference Include="RevitAPI">
@@ -56,6 +58,7 @@
     <Compile Include="AppSettings.cs" />
     <Compile Include="Commands\App.cs" />
     <Compile Include="Commands\ExportGltfCommand.cs" />
+    <Compile Include="Commands\ExportNaming.cs" />
     <Compile Include="Commands\ExportProgressForm.cs" />
     <Compile Include="Commands\ExportSettingsForm.cs" />
     <Compile Include="Commands\ExportTo3DTilesCommand.cs" />
@@ -63,18 +66,18 @@
     <Compile Include="Extraction\MaterialExtractor.cs" />
     <Compile Include="Extraction\MetadataCollector.cs" />
     <Compile Include="Extraction\TextureExtractor.cs" />
+    <Compile Include="Extraction\TextureSizeMath.cs" />
     <Compile Include="Models\ElementMetadata.cs" />
     <Compile Include="Models\RevitMeshData.cs" />
     <Compile Include="Native\DracoEncoder.cs" />
     <Compile Include="Output\GltfWriter.cs" />
     <Compile Include="Output\MetadataWriter.cs" />
+    <Compile Include="Pipeline\ConversionArguments.cs" />
     <Compile Include="Pipeline\ConverterLauncher.cs" />
     <Compile Include="Pipeline\GeoLocation.cs" />
+    <Compile Include="Pipeline\GeoLocationFormat.cs" />
     <Compile Include="Pipeline\GltfExportContext.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
-  </ItemGroup>
-  <ItemGroup>
-    <None Include="packages.config" />
   </ItemGroup>
   <ItemGroup />
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />

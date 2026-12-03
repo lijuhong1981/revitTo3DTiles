@@ -21,15 +21,33 @@ namespace RevitTo3DTiles.Commands
                 // 选项卡已存在（多个插件共用）时忽略
             }
 
-            RibbonPanel panel;
-            try
+            // 优先复用同名面板；找不到再创建。不能直接取 GetRibbonPanels(TabName)[0]：
+            // 选项卡可能由其他插件创建且没有任何面板，会抛 IndexOutOfRangeException；
+            // 取第一个面板也可能把按钮挂到别人的面板下。
+            RibbonPanel panel = null;
+            foreach (RibbonPanel existing in application.GetRibbonPanels(TabName))
             {
-                panel = application.CreateRibbonPanel(TabName, PanelName);
+                if (existing.Name == PanelName)
+                {
+                    panel = existing;
+                    break;
+                }
             }
-            catch
+            if (panel == null)
             {
-                panel = application.GetRibbonPanels(TabName)[0];
+                try
+                {
+                    panel = application.CreateRibbonPanel(TabName, PanelName);
+                }
+                catch
+                {
+                    // 面板名冲突或被占用时，退化为在选项卡下新建独立面板
+                    try { panel = application.CreateRibbonPanel(TabName, PanelName + "_RevitTo3DTiles"); }
+                    catch { panel = null; }
+                }
             }
+            if (panel == null)
+                return Result.Failed;
 
             string assemblyPath = Assembly.GetExecutingAssembly().Location;
 

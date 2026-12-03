@@ -43,7 +43,15 @@ namespace RevitTo3DTiles.Commands
                 return Result.Cancelled;
 
             string outputDirectory = settings.OutputDirectory;
-            Directory.CreateDirectory(outputDirectory);
+            try
+            {
+                Directory.CreateDirectory(outputDirectory);
+            }
+            catch (Exception ex)
+            {
+                TaskDialog.Show("导出失败", "无法创建输出目录：\n" + outputDirectory + "\n" + ex.Message);
+                return Result.Failed;
+            }
 
             string gltfPath = Path.Combine(outputDirectory, settings.FileName + (settings.Binary ? ".glb" : ".gltf"));
             string metadataPath = Path.Combine(outputDirectory, settings.FileName + ".metadata");
@@ -184,10 +192,35 @@ namespace RevitTo3DTiles.Commands
                                     summaryLine += "\n元数据: 写出失败（详见日志）";
                                 }
                             }
+                            else
+                            {
+                                // 本次未勾选元数据：清理同名旧文件，避免上次导出的 .metadata 被误当成当前数据
+                                try
+                                {
+                                    if (File.Exists(metadataPath))
+                                    {
+                                        File.Delete(metadataPath);
+                                        context.Log(string.Format("已删除旧的元数据文件: {0}", Path.GetFileName(metadataPath)));
+                                    }
+                                }
+                                catch (Exception ex)
+                                {
+                                    context.Log(string.Format("删除旧元数据失败({0}): {1}", Path.GetFileName(metadataPath), ex.Message));
+                                }
+                            }
                             context.Log(summaryLine);
                         }
                     }
                 }
+            }
+            catch (OperationCanceledException)
+            {
+                cancelled = true;
+            }
+            catch (Exception ex)
+            {
+                // 兜底：日志流创建、进度窗体等准备阶段的异常也走友好提示，而不是抛给 Revit
+                failure = "导出异常：" + ex.Message + "\n详见: " + logPath;
             }
             finally
             {

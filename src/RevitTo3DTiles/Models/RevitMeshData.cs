@@ -68,6 +68,12 @@ namespace RevitTo3DTiles.Models
         public double TextureRealWorldScaleU { get; set; } = 1.0;
         public double TextureRealWorldScaleV { get; set; } = 1.0;
 
+        /// <summary>是否带贴图。无贴图的材质不需要生成/写出 UV（省约 8B/顶点与逐顶点投影开销）。</summary>
+        public bool HasTexture
+        {
+            get { return !string.IsNullOrEmpty(TextureUri) || !string.IsNullOrEmpty(TextureSourcePath); }
+        }
+
         public int VertexCount { get { return Positions.Count / 3; } }
     }
 

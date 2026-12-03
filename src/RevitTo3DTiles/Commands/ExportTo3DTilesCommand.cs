@@ -43,15 +43,26 @@ namespace RevitTo3DTiles.Commands
                 return Result.Cancelled;
 
             string outputDirectory = settings.OutputDirectory;
-            Directory.CreateDirectory(outputDirectory);
-            string logPath = Path.Combine(outputDirectory, "3dtiles-export.log");
 
             // 临时目录先建好并作为提取上下文的输出目录：
             // 内嵌模式下偶发的"非PNG/JPEG回退外置"贴图会写到 context.OutputDirectory/textures，
             // 必须与 glb 同目录（转换器按 glb 相对路径解析），不能落进用户输出目录
             string tempDirectory = Path.Combine(Path.GetTempPath(),
                 "revitTo3DTiles_" + Guid.NewGuid().ToString("N").Substring(0, 8));
-            Directory.CreateDirectory(tempDirectory);
+            try
+            {
+                // 每次导出前清空输出目录，避免上一次导出的旧瓦片/旧贴图残留混入本次结果
+                if (!ClearOutputDirectory(outputDirectory))
+                    return Result.Cancelled;
+                Directory.CreateDirectory(outputDirectory);
+                Directory.CreateDirectory(tempDirectory);
+            }
+            catch (Exception ex)
+            {
+                TaskDialog.Show("导出失败", "无法准备输出目录或临时目录：\n" + outputDirectory + "\n" + ex.Message);
+                return Result.Failed;
+            }
+            string logPath = Path.Combine(outputDirectory, "3dtiles-export.log");
 
             var detailSettings = new GeometryDetailSettings("3dtiles", settings.DetailLevel, settings.TriangulateLod)
             {
@@ -203,7 +214,7 @@ namespace RevitTo3DTiles.Commands
                                 context.Log("导出完成。");
                                 long outputBytes = DirectoryBytes(outputDirectory);
                                 summaryLine = string.Format(
-                                    "构件 {0} | 三角形 {1:N0} | 顶点 {2:N0} | 材质 {3} | 贴图 {4} | 输出 {5:0.0}MB | 提取 {6:0.0}s | 写出 {7:0.0}s",
+                                    "构件 {0} | 三角形 {1:N0} | 顶点 {2:N0} | 材质 {3} | 贴图 {4} | 本次输出 {5:0.0}MB | 提取 {6:0.0}s | 写出 {7:0.0}s",
                                     context.MeshElementCount, context.TriangleCount, context.VertexCount,
                                     context.MaterialCount, context.BitmapTextureCount,
                                     outputBytes / 1048576.0, extractSeconds, writeSeconds);
@@ -262,6 +273,36 @@ namespace RevitTo3DTiles.Commands
             if (dialog.Show() == TaskDialogResult.CommandLink1)
                 Process.Start("explorer.exe", outputDirectory);
             return Result.Succeeded;
+        }
+
+        /// <summary>
+        /// 清空输出目录内容（保留目录本身）。目录非空时弹确认；
+        /// 用户取消返回 false，调用方应中止导出。删除失败向上抛，由调用方转成友好提示。
+        /// </summary>
+        private static bool ClearOutputDirectory(string directory)
+        {
+            if (!Directory.Exists(directory))
+                return true;
+            string[] entries = Directory.GetFileSystemEntries(directory);
+            if (entries.Length == 0)
+                return true;
+
+            TaskDialogResult answer = TaskDialog.Show(
+                "清空输出目录",
+                "输出目录已存在且不为空：\n" + directory +
+                "\n\n继续导出将先删除该目录内的全部内容（不可恢复）。是否继续？",
+                TaskDialogCommonButtons.Yes | TaskDialogCommonButtons.No);
+            if (answer != TaskDialogResult.Yes)
+                return false;
+
+            foreach (string entry in entries)
+            {
+                if (Directory.Exists(entry))
+                    Directory.Delete(entry, true);
+                else
+                    File.Delete(entry);
+            }
+            return true;
         }
 
         /// <summary>目录总字节数（统计输出体积用，子目录递归）</summary>

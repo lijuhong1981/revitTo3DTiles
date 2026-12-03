@@ -13,7 +13,7 @@ namespace RevitTo3DTiles.Pipeline
     /// 1. 插件程序集同目录（随安装包分发）
     /// 2. 环境变量 MODELTO3DTILES_PATH 指定
     /// 3. 系统PATH
-    /// 参数契约对齐 modelTo3DTiles v2.2.0（2.2.0 补写纯实例化瓦片属性表/后处理单趟化，CLI 未变）：--md 为 BIM 语义 sidecar（.metadata，
+    /// 参数契约对齐 modelTo3DTiles v2.2.2（2.2.2 修复实例化组包围盒旋转放大，CLI 未变）：--md 为 BIM 语义 sidecar（.metadata，
     /// Elements[].Key 与 glTF 节点 extras.uniqueId 对应），-lla 为度/米制经纬度；
     /// --ts 为单瓦片容量 MB；-r 为绕上轴旋转（度，"x,y,z" 逗号分隔——glb 场景为 Y-up，绕上轴即第二分量 Y）；
     /// -d/--no-d 为 Draco 几何压缩，--ta/--no-ta 为纹理图集合并（均默认开）。
@@ -51,6 +51,20 @@ namespace RevitTo3DTiles.Pipeline
         }
 
         /// <summary>
+        /// 组装转换器命令行参数。
+        /// 注意：yargs 只对单字符别名接受单横线（-i/-o/-s/-r），多字符别名必须双横线
+        /// （单横线 -lla/-md 会被当作短旗标簇解析而静默落回默认值，已在转换器侧实测）。
+        /// </summary>
+        internal static string BuildArguments(string inputPath, string metadataPath, string outputDirectory,
+            GeoLocation geoLocation, bool clampToGround, double? tileSizeMb, double? northRotationDegrees,
+            bool dracoCompression, bool textureAtlas)
+        {
+            return ConversionArguments.Build(inputPath, metadataPath, outputDirectory,
+                geoLocation != null && geoLocation.HasValue ? geoLocation.ToArgument() : null,
+                clampToGround, tileSizeMb, northRotationDegrees, dracoCompression, textureAtlas);
+        }
+
+        /// <summary>
         /// 执行转换。inputPath为glTF/glb；geoLocation非空且有效时传-lla定位；
         /// metadataPath非空时传--md写入构件属性表；tileSizeMb非空时传--ts控制单瓦片容量；
         /// northRotationDegrees非空时传-r绕上轴旋转到正北（度）；dracoCompression/textureAtlas
@@ -66,24 +80,9 @@ namespace RevitTo3DTiles.Pipeline
             string converterPath = ResolveConverterPath();
             var result = new Result { ConverterPath = converterPath };
 
-            var arguments = new StringBuilder();
-            // 注意：yargs 只对单字符别名接受单横线（-i/-o/-s/-r），多字符别名必须双横线
-            //（单横线 -lla/-md 会被当作短旗标簇解析而静默落回默认值，已在转换器侧实测）
-            arguments.AppendFormat(CultureInfo.InvariantCulture, "-i \"{0}\"", inputPath);
-            arguments.AppendFormat(CultureInfo.InvariantCulture, " -o \"{0}\"", outputDirectory);
-            if (!string.IsNullOrEmpty(metadataPath))
-                arguments.AppendFormat(CultureInfo.InvariantCulture, " --md \"{0}\"", metadataPath);
-            if (geoLocation != null && geoLocation.HasValue)
-                arguments.Append(" --lla \"").Append(geoLocation.ToArgument()).Append("\"");
-            arguments.Append(" --cc");
-            arguments.Append(clampToGround ? " --ctg" : " --no-ctg");
-            arguments.Append(" -s material");
-            if (tileSizeMb.HasValue)
-                arguments.AppendFormat(CultureInfo.InvariantCulture, " --ts {0:0.##}", tileSizeMb.Value);
-            if (northRotationDegrees.HasValue)
-                arguments.AppendFormat(CultureInfo.InvariantCulture, " -r \"0,{0:0.######},0\"", northRotationDegrees.Value);
-            arguments.Append(dracoCompression ? " -d" : " --no-d");
-            arguments.Append(textureAtlas ? " --ta" : " --no-ta");
+            string arguments = BuildArguments(inputPath, metadataPath, outputDirectory,
+                geoLocation, clampToGround, tileSizeMb, northRotationDegrees,
+                dracoCompression, textureAtlas);
 
             context.Log("调用转换器: " + converterPath);
             context.Log("参数: " + arguments);
@@ -93,7 +92,7 @@ namespace RevitTo3DTiles.Pipeline
                 var startInfo = new ProcessStartInfo
                 {
                     FileName = converterPath,
-                    Arguments = arguments.ToString(),
+                    Arguments = arguments,
                     UseShellExecute = false,
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
@@ -105,11 +104,14 @@ namespace RevitTo3DTiles.Pipeline
                 using (var process = new Process { StartInfo = startInfo })
                 {
                     var output = new StringBuilder();
+                    // stdout/stderr 的异步回调分别运行在各自的线程池线程上，StringBuilder 非线程安全；
+                    // 写入与最终读取统一走这把锁。
+                    var outputLock = new object();
                     process.OutputDataReceived += (sender, e) =>
                     {
                         if (e.Data != null)
                         {
-                            output.AppendLine(e.Data);
+                            lock (outputLock) output.AppendLine(e.Data);
                             context.Log("[3dtiles] " + e.Data);
                         }
                     };
@@ -117,7 +119,7 @@ namespace RevitTo3DTiles.Pipeline
                     {
                         if (e.Data != null)
                         {
-                            output.AppendLine(e.Data);
+                            lock (outputLock) output.AppendLine(e.Data);
                             context.Log("[3dtiles:err] " + e.Data);
                         }
                     };
@@ -133,6 +135,8 @@ namespace RevitTo3DTiles.Pipeline
                         if (check != null && check())
                         {
                             TryKill(process);
+                            // 有界等待进程退出/异步读取收尾，尽量缩小回调在 Run 返回后仍写日志的窗口
+                            try { process.WaitForExit(2000); } catch { }
                             result.Cancelled = true;
                             context.Log("用户取消：已终止转换器进程。");
                             return result;
@@ -140,8 +144,12 @@ namespace RevitTo3DTiles.Pipeline
                         Application.DoEvents();
                     }
 
+                    // 无参 WaitForExit 会等待异步 stdout/stderr 读取线程排空，
+                    // 否则紧随其后的 output.ToString() 可能缺失末尾日志
+                    process.WaitForExit();
+
                     result.ExitCode = process.ExitCode;
-                    result.Output = output.ToString();
+                    lock (outputLock) result.Output = output.ToString();
                     result.Success = process.ExitCode == 0;
                     if (!result.Success)
                         result.ErrorMessage = string.Format("转换器退出码 {0}，详见日志", process.ExitCode);

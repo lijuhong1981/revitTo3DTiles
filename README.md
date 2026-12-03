@@ -2,7 +2,7 @@
 
 Revit 模型一键导出 **glTF 与 3D Tiles** 的 Revit 插件。两个按钮共用同一条提取管线（贴图、实例化去重、真实世界缩放 UV），glTF 直接落盘，3D Tiles 经 [modelTo3DTiles](https://github.com/lijuhong1981/modelTo3DTiles) 转换后输出，保留**贴图、BIM 属性集与楼层层级**，可在 Cesium / three.js 中加载并支持构件级拾取与按楼层过滤。
 
-> 本工程由 [revitToGltf](https://github.com/lijuhong1981/revitToGltf)（v0.6.0 提取管线）与 [modelTo3DTiles](https://github.com/lijuhong1981/modelTo3DTiles)（v2.2.0 转换器）整合而来：**导出 glTF** 保留原 revitToGltf 全部功能，**导出 3D Tiles** 在其下游接一键转换。
+> [revitToGltf](https://github.com/lijuhong1981/revitToGltf) 仓库已废弃，本工程为其继任者：沿用其 v0.6.0 提取管线，并整合 [modelTo3DTiles](https://github.com/lijuhong1981/modelTo3DTiles)（v2.2.2 转换器）。**导出 glTF** 保留原 revitToGltf 全部功能，**导出 3D Tiles** 在其下游接一键转换。
 
 ## 架构
 
@@ -45,16 +45,22 @@ Revit 文档 ─→ 提取核心（共用）
 msbuild revitTo3DTiles.sln -p:Configuration=Release
 ```
 
+**单元测试**（纯逻辑，不启动 Revit）：
+
+```bash
+tests\RevitTo3DTiles.Tests\bin\Release\RevitTo3DTiles.Tests.exe
+```
+
 ## 安装与部署
 
 ### 下载安装（推荐）
 
-无需编译，从 [GitHub Releases](https://github.com/lijuhong1981/revitTo3DTiles/releases) 下载 `revitTo3DTiles-v1.2.0.zip`，解压得到：
+无需编译，从 [GitHub Releases](https://github.com/lijuhong1981/revitTo3DTiles/releases) 下载 `revitTo3DTiles-v1.2.2.zip`，解压得到：
 
 - `RevitTo3DTiles.dll`
 - `RevitTo3DTiles.addin`
 - `DracoWrapper.dll`（glTF 的 Draco 几何压缩所需）
-- `modelTo3DTiles.exe`（3D Tiles 导出所需，已含 v2.2.0 版）
+- `modelTo3DTiles.exe`（3D Tiles 导出所需，已含 v2.2.2 版）
 
 将四个文件一起复制到：
 
@@ -71,7 +77,7 @@ C:\ProgramData\Autodesk\Revit\Addins\2020\
 2. 同目录放置 `RevitTo3DTiles.addin` 清单文件
 3. **放置 Draco 原生库**（仅勾选「导出 glTF 的 Draco 几何压缩」时必需）：将 `native\DracoWrapper.dll` 与 DLL 同目录
 4. **部署转换器**（仅 3D Tiles 导出需要）：将 `modelTo3DTiles.exe` 放在 DLL 同目录，或设置环境变量 `MODELTO3DTILES_PATH` 指向它
-   - exe 在 modelTo3DTiles 仓库执行 `npm run build` 产出（约 210MB，node22-win-x64），或从其 GitHub Releases 下载
+   - exe 在 modelTo3DTiles 仓库执行 `npm run build` 产出（约 230MB，node22-win-x64），或从其 GitHub Releases 下载
 
 启动 Revit 后，功能区出现 **模型转换 → 模型导出** 面板，含两个按钮：**导出 glTF** 与 **导出 3D Tiles**。
 
@@ -117,9 +123,25 @@ C:\ProgramData\Autodesk\Revit\Addins\2020\
 └── 3dtiles-export.log
 ```
 
+> 每次导出前会清空 `<输出目录>`（目录非空时弹窗确认，删除后不可恢复），避免上一次导出的旧瓦片/旧贴图残留或混入统计。
+
 中间产物（临时 glb + .metadata）写在系统临时目录，**导出成功后自动清理；失败/取消时保留**并在弹窗中给出路径，便于排查。
 
-## 转换器对接契约（modelTo3DTiles v2.2.0）
+## 本地可视化调试
+
+`tools/cesium-viewer` 提供一个基于 Cesium 的本地测试页（源码入库，仅 `port.txt` 忽略）：
+
+```bash
+node tools/cesium-viewer/server.js
+```
+
+浏览器打开 `http://127.0.0.1:8765/`，默认加载 `output/ljdd_fine_default_3dtiles`。
+
+- `?tileset=/output/其它目录/tileset.json` 切换数据；`?angle=42.85` 调整黄色"项目北"箭头；
+- 红色 = 真北，黄色 = 按 `-r` 旋转后的项目北；左键点击构件查看 7 列 BIM 属性；
+- Cesium 静态资源默认从同级 `modelTo3DTiles/node_modules/cesium` 读取，可用环境变量 `CESIUM_DIR` 覆盖；`OUTPUT_DIR` 可覆盖输出目录。
+
+## 转换器对接契约（modelTo3DTiles v2.2.2）
 
 - `--md <path>`：BIM 语义 sidecar（`.metadata`，Elements 数组，Key 与 glTF 节点 `extras.uniqueId` 对应）→ 瓦片内 `EXT_structural_metadata` 七列属性表（name/elementId/category/family/type/storey/parameters）
 - `--lla "lng,lat,alt"`：度/米制地理定位 → 根节点 ENU→ECEF 变换；**必须双横线**（单横线 `-lla` 会被 yargs 当短旗标簇静默忽略）
@@ -152,12 +174,25 @@ C:\ProgramData\Autodesk\Revit\Addins\2020\
 }
 ```
 
+> `Schema` 字段沿用 `revitToGltf-metadata` 是与 modelTo3DTiles 的兼容契约；旧仓库废弃后不改名，转换器按此识别 sidecar。
+
 ## 已知限制
 
 - 贴图提取依赖 Revit 渲染外观中的图片路径，程序化纹理（渐变、噪波等）无图片可提取
 - 非 PNG/JPEG 贴图（tga/dds）无法内嵌 glb，自动回退为外置
 - 提取阶段为同步执行（进度窗 + DoEvents 保持响应），超大模型（百万级构件）提取期间 Revit 界面仅部分响应
-- 与 revitToGltf 旧插件共存时共用"模型转换"选项卡（各自按钮独立，设置文件互相独立）
+- 旧版 revitToGltf 插件已废弃；如仍安装，会与本插件共用"模型转换"选项卡（按钮、设置文件互相独立），建议卸载旧插件
+
+## 更新记录
+
+### 1.2.2
+
+- 转换器升级至 modelTo3DTiles 2.2.2：修复旋转时实例化组包围盒被放大（本站根节点南北向 312m → 49.76m）、兼容 Draco-only GLB
+- 提取管线：无贴图材质不再生成/写出 UV（glTF 12.6MB → 10.8MB）；贴图缓存与诊断按导出重置
+- 稳定性：Newtonsoft.Json 改用 Revit 自带版本；转换器日志线程安全；取消异常正确传播；设置文件原子写；目录创建/数值校验/参数转义完善
+- 3D Tiles：导出前清空输出目录（非空确认）、转换阶段进度刷新、输出体积只统计本次产物
+- UI：设置弹窗共用控件组；修复高 DPI 下格式行被三角化滑条遮盖
+- 测试：新增 RevitTo3DTiles.Tests（30 项纯逻辑测试）与 tools/cesium-viewer 本地验收页
 
 ## License
 

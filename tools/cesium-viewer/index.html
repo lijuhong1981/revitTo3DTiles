@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<link rel="icon" href="data:," />
+<title>revitTo3DTiles 输出查看器</title>
+<style>
+  html, body, #cesiumContainer { width: 100%; height: 100%; margin: 0; padding: 0; overflow: hidden; }
+  body { font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif; background: #0b1420; }
+  #toolbar {
+    position: absolute; top: 12px; left: 12px; z-index: 10;
+    background: rgba(16, 22, 30, .9); color: #e8eef6; padding: 10px 12px;
+    border-radius: 8px; box-shadow: 0 2px 12px rgba(0,0,0,.35);
+    max-width: 620px; font-size: 13px; line-height: 1.6;
+  }
+  #toolbar b { color: #90cdf4; }
+  #toolbar button {
+    margin: 4px 6px 0 0; padding: 4px 10px; border: 0; border-radius: 5px;
+    background: #2b6cb0; color: #fff; cursor: pointer; font-size: 13px;
+  }
+  #toolbar button:hover { background: #3182ce; }
+  #toolbar button.off { background: #4a5568; }
+  #toolbar .url { color: #9fb3c8; word-break: break-all; font-size: 12px; }
+  #status { margin-top: 6px; color: #9ae6b4; word-break: break-all; }
+  #status.error { color: #feb2b2; }
+  #props {
+    position: absolute; top: 12px; right: 12px; z-index: 10; width: 380px;
+    max-height: calc(100% - 24px); overflow: auto;
+    background: rgba(16, 22, 30, .94); color: #e8eef6; border-radius: 8px;
+    padding: 10px 12px; box-shadow: 0 2px 12px rgba(0,0,0,.35);
+    font-size: 13px; display: none;
+  }
+  #props h3 { margin: 0 0 8px; font-size: 14px; color: #90cdf4; }
+  #props table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+  #props td { vertical-align: top; padding: 3px 4px; border-bottom: 1px solid rgba(255,255,255,.08); word-break: break-all; }
+  #props td.k { width: 92px; color: #9fb3c8; }
+  #props td.v { color: #e8eef6; white-space: pre-wrap; }
+  #props .hint { color: #9fb3c8; margin-top: 6px; }
+  #hint {
+    position: absolute; bottom: 12px; left: 12px; z-index: 10;
+    color: #cbd5e0; background: rgba(16, 22, 30, .78);
+    padding: 6px 10px; border-radius: 6px; font-size: 12px; line-height: 1.6;
+  }
+  .swatch { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin: 0 4px 0 2px; vertical-align: middle; }
+</style>
+<script>window.CESIUM_BASE_URL = '/cesium/';</script>
+<link rel="stylesheet" href="/cesium/Widgets/widgets.css" />
+<script src="/cesium/Cesium.js"></script>
+</head>
+<body>
+<div id="cesiumContainer"></div>
+
+<div id="toolbar">
+  <div><b>revitTo3DTiles 输出查看器</b></div>
+  <div class="url" id="tilesetUrl"></div>
+  <div>
+    <button id="btnHome">回到模型</button>
+    <button id="btnNorth">真北/项目北箭头</button>
+    <button id="btnClear">清除属性</button>
+  </div>
+  <div id="status">初始化…</div>
+</div>
+
+<div id="props"></div>
+
+<div id="hint">
+  <span class="swatch" style="background:#ff4d4f"></span>真北
+  <span class="swatch" style="background:#ffd54f"></span>按 <code>-r</code> 旋转后的项目北方向（对比用）<br>
+  左键点击构件可查看 BIM 属性（name/elementId/category/family/type/storey/parameters）。
+</div>
+
+<script>
+(async function () {
+  const params = new URLSearchParams(location.search);
+  const tilesetUrl = params.get('tileset') || '/output/ljdd_fine_default_3dtiles/tileset.json';
+  const angleDeg = Number(params.get('angle') || 42.85);
+
+  const statusEl = document.getElementById('status');
+  const propsEl = document.getElementById('props');
+  document.getElementById('tilesetUrl').textContent = tilesetUrl;
+
+  function setStatus(text, isError) {
+    statusEl.textContent = text;
+    statusEl.className = isError ? 'error' : '';
+  }
+  function escapeHtml(value) {
+    return String(value).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function showProps(rows) {
+    if (!rows) {
+      propsEl.style.display = 'none';
+      propsEl.innerHTML = '';
+      return;
+    }
+    const body = rows.map(function (r) {
+      return '<tr><td class="k">' + escapeHtml(r[0]) + '</td><td class="v">' + escapeHtml(r[1]) + '</td></tr>';
+    }).join('');
+    propsEl.innerHTML = '<h3>构件属性（' + rows.length + ' 项）</h3><table>' + body +
+      '</table><div class="hint">点击空白处或“清除属性”关闭</div>';
+    propsEl.style.display = 'block';
+  }
+
+  const viewer = new Cesium.Viewer('cesiumContainer', {
+    baseLayer: false,
+    animation: false,
+    timeline: false,
+    baseLayerPicker: false,
+    geocoder: false,
+    homeButton: false,
+    sceneModePicker: false,
+    navigationHelpButton: false,
+    fullscreenButton: true,
+    infoBox: false,
+    selectionIndicator: false,
+    shouldAnimate: false,
+  });
+  viewer.scene.globe.baseColor = Cesium.Color.fromCssColorString('#0b1d2f');
+  viewer.scene.globe.enableLighting = false;
+  viewer.scene.fog.enabled = false;
+
+  // 使用 Cesium 自带的 Natural Earth II 离线底图：不依赖外网，避免 OSM 超时刷屏
+  try {
+    const provider = await Cesium.TileMapServiceImageryProvider.fromUrl(
+      Cesium.buildModuleUrl('Assets/Textures/NaturalEarthII'));
+    viewer.imageryLayers.addImageryProvider(provider);
+  } catch (e) {
+    console.warn('离线底图加载失败（不影响模型）', e);
+  }
+
+  let tileset = null;
+  let northEntities = [];
+  let showNorth = true;
+  let unloadCount = 0;
+
+  function updateStats() {
+    if (!tileset) return;
+    const st = tileset.statistics;
+    setStatus('已加载 | 瓦片 累计加载 ' + st.numberOfLoadedTilesTotal + ' / 总数 ' + st.numberOfTilesTotal +
+      ' | 请求中 ' + st.numberOfPendingRequests + ' | 卸载 ' + unloadCount +
+      ' | feature ' + st.numberOfFeaturesSelected + ' / ' + st.numberOfFeaturesTotal);
+  }
+
+  async function loadTileset(url) {
+    if (tileset) {
+      viewer.scene.primitives.remove(tileset);
+      tileset = null;
+    }
+    unloadCount = 0;
+    clearNorth();
+    setStatus('加载中：' + url);
+    try {
+      tileset = await Cesium.Cesium3DTileset.fromUrl(url, {
+        maximumScreenSpaceError: 16,
+        // 旋转/移动相机时不延迟或剔除请求：当前是 material 切分的少量大瓦片，
+        // 一旦被移动期间的请求裁剪卸载，重新加载就会看到模型消失再出现。
+        cullRequestsWhileMoving: false,
+        // 预取兄弟瓦片，转动视角时无需等待
+        loadSiblings: true,
+        // 关闭移动时的中心锥降精度（瓦片少，收益为负）
+        foveatedScreenSpaceError: false,
+      });
+      viewer.scene.primitives.add(tileset);
+      tileset.allTilesLoaded.addEventListener(updateStats);
+      tileset.loadProgress.addEventListener(updateStats);   // Cesium3DTileset 的事件名为 loadProgress
+      tileset.tileUnload.addEventListener(function () { unloadCount++; updateStats(); });
+      await viewer.zoomTo(tileset);
+      updateStats();
+      if (showNorth) drawNorth();
+    } catch (e) {
+      console.error(e);
+      setStatus('加载失败：' + (e && e.message ? e.message : e), true);
+    }
+  }
+
+  function clearNorth() {
+    for (const e of northEntities) viewer.entities.remove(e);
+    northEntities = [];
+  }
+  function addLine(start, end, color, text) {
+    northEntities.push(viewer.entities.add({
+      polyline: { positions: [start, end], width: 7, material: color },
+    }));
+    northEntities.push(viewer.entities.add({
+      position: end,
+      label: {
+        text: text,
+        font: '15px "Microsoft YaHei UI", sans-serif',
+        fillColor: color,
+        style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+        outlineColor: Cesium.Color.BLACK,
+        outlineWidth: 2,
+        pixelOffset: new Cesium.Cartesian2(0, -20),
+        disableDepthTestDistance: Number.POSITIVE_INFINITY,
+      },
+    }));
+  }
+  function drawNorth() {
+    clearNorth();
+    if (!tileset) return;
+    // 根变换为 ENU→ECEF；--cc 后包围盒中心≈锚点，用包围盒中心建局部 ENU 足够直观
+    const center = tileset.boundingSphere.center;
+    const enu = Cesium.Transforms.eastNorthUpToFixedFrame(center);
+    const len = 250;
+    function endOf(x, y) {
+      const dir = Cesium.Matrix4.multiplyByPointAsVector(
+        enu, new Cesium.Cartesian3(x, y, 0), new Cesium.Cartesian3());
+      Cesium.Cartesian3.normalize(dir, dir);
+      return Cesium.Cartesian3.add(
+        center, Cesium.Cartesian3.multiplyByScalar(dir, len, new Cesium.Cartesian3()),
+        new Cesium.Cartesian3());
+    }
+    addLine(center, endOf(0, 1), Cesium.Color.RED, '真北 N');
+    const a = Cesium.Math.toRadians(angleDeg);
+    // 插件以 -r "0,angle,0" 绕上轴旋转：项目北在 ENU 中变为 (-sin, cos)
+    addLine(center, endOf(-Math.sin(a), Math.cos(a)), Cesium.Color.YELLOW,
+      '项目北（旋转 ' + angleDeg + '°）');
+  }
+
+  // 构件拾取：EXT_structural_metadata 的 7 列属性
+  const handler = new Cesium.ScreenSpaceEventHandler(viewer.scene.canvas);
+  handler.setInputAction(function (movement) {
+    const picked = viewer.scene.pick(movement.position);
+    if (Cesium.defined(picked) && picked instanceof Cesium.Cesium3DTileFeature) {
+      const rows = [];
+      const ids = picked.getPropertyIds().slice().sort();
+      for (const id of ids) {
+        let value = picked.getProperty(id);
+        if (value === undefined || value === null || value === '') continue;
+        if (typeof value === 'object') value = JSON.stringify(value);
+        rows.push([id, String(value)]);
+      }
+      showProps(rows);
+    } else {
+      showProps(null);
+    }
+  }, Cesium.ScreenSpaceEventType.LEFT_CLICK);
+
+  document.getElementById('btnHome').addEventListener('click', function () {
+    if (tileset) viewer.zoomTo(tileset);
+  });
+  document.getElementById('btnNorth').addEventListener('click', function (ev) {
+    showNorth = !showNorth;
+    ev.currentTarget.classList.toggle('off', !showNorth);
+    if (showNorth) drawNorth(); else clearNorth();
+  });
+  document.getElementById('btnClear').addEventListener('click', function () {
+    showProps(null);
+  });
+
+  await loadTileset(tilesetUrl);
+})();
+</script>
+</body>
+</html>
